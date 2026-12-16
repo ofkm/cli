@@ -2,25 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/ofkm/cli"
-)
-
-type (
-	AppState struct {
-		StartedAt time.Time
-	}
-
-	ServeOptions struct {
-		Host    string        `flag:"host" short:"H" default:"127.0.0.1" usage:"bind address"`
-		Port    int           `flag:"port" short:"p" default:"8080" env:"PORT" usage:"listen port"`
-		Timeout time.Duration `flag:"timeout" default:"30s" usage:"request timeout"`
-		TLS     bool          `flag:"tls" usage:"enable TLS"`
-	}
 )
 
 var (
@@ -29,7 +17,18 @@ var (
 		Synopsis: "Print a personalized greeting",
 		Flags: cli.Flags{
 			cli.Flag[string]{Name: "greeting", Short: "g", Default: "Hello", Usage: "greeting word"},
-			cli.Flag[int]{Name: "times", Short: "n", Default: 1, Usage: "number of times to greet"},
+			cli.Flag[int]{
+				Name:    "times",
+				Short:   "n",
+				Default: 1,
+				Usage:   "number of times to greet",
+				Validate: func(v int) error {
+					if v <= 0 {
+						return errors.New("must be greater than 0")
+					}
+					return nil
+				},
+			},
 			cli.Flag[bool]{Name: "loud", Usage: "print in uppercase"},
 		},
 		Complete: func(_ *cli.Context, _ string) []string {
@@ -51,13 +50,26 @@ var (
 		},
 	}
 
-	serveCmd = &cli.TypedCommand[ServeOptions]{
-		Name:     "serve",
-		Synopsis: "Start a demo server using struct-bound typed flags",
-		Run: func(c *cli.RunContext[ServeOptions]) error {
-			state, _ := c.State[AppState]()
-			c.Output.Info(fmt.Sprintf("starting at %s on %s:%d (tls=%v, timeout=%s)",
-				state.StartedAt.Format(time.Kitchen), c.Opts.Host, c.Opts.Port, c.Opts.TLS, c.Opts.Timeout))
+	pingCmd = &cli.Command{
+		Name:     "ping",
+		Synopsis: "Parse a custom IP address flag and positional count",
+		Flags: cli.Flags{
+			cli.Flag[netip.Addr]{
+				Name:        "addr",
+				Short:       "a",
+				Placeholder: "<ip>",
+				Default:     netip.MustParseAddr("127.0.0.1"),
+				Usage:       "target IP address",
+				Parse:       netip.ParseAddr,
+			},
+		},
+		Run: func(c *cli.Context) error {
+			addr := c.Flag[netip.Addr]("addr")
+			count, err := c.Arg[int](0)
+			if err != nil {
+				count = 1
+			}
+			c.Output.Info(fmt.Sprintf("pinging %s (%d times)", addr, count))
 			return nil
 		},
 	}
@@ -65,10 +77,9 @@ var (
 
 func main() {
 	app := &cli.CLI{
-		Name:         "demo",
+		Name:         "basic",
 		Version:      "0.1.0",
 		Autocomplete: true,
-		State:        AppState{StartedAt: time.Now()},
 		Output: &cli.ColoredOutput{
 			InfoColor:  cli.ColorCyan,
 			ErrorColor: cli.ColorRed,
@@ -77,7 +88,7 @@ func main() {
 		},
 		Commands: cli.Commands{
 			greetCmd,
-			serveCmd,
+			pingCmd,
 		},
 	}
 
