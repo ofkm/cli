@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"bytes"
-	"context"
 	"slices"
 	"strings"
 	"testing"
@@ -18,36 +17,36 @@ func TestCLI_Autocomplete(t *testing.T) {
 		Autocomplete: true,
 		HelpWriter:   &out,
 		Commands: cli.Commands{
-			{
+			&cli.Command{
 				Name:     "deploy",
 				Synopsis: "Deploy a service",
 				Flags: cli.Flags{
 					cli.Flag[string]{Name: "env", Short: "e"},
 					cli.Flag[bool]{Name: "force"},
 				},
-				Complete: func(_ context.Context, _ *cli.Context, _ string) []string {
+				Complete: func(_ *cli.Context, _ string) []string {
 					return []string{"api", "worker", "web"}
 				},
 			},
-			{Name: "destroy", Synopsis: "Destroy resources"},
-			{Name: "status", Synopsis: "Show status"},
+			&cli.Command{Name: "destroy", Synopsis: "Destroy resources"},
+			&cli.Command{Name: "status", Synopsis: "Show status"},
 		},
 	}
 
 	// Top-level subcommand completion
-	cands := app.Complete(t.Context(), []string{"d"}, cli.NewMockUI())
+	cands := app.Complete(t.Context(), []string{"d"}, cli.NewMockOutput())
 	if !slices.Equal(cands, []string{"deploy", "destroy"}) {
 		t.Fatalf("got %v, want [deploy destroy]", cands)
 	}
 
 	// Flag completion
-	cands = app.Complete(t.Context(), []string{"deploy", "--"}, cli.NewMockUI())
+	cands = app.Complete(t.Context(), []string{"deploy", "--"}, cli.NewMockOutput())
 	if !slices.Equal(cands, []string{"--env", "--force", "--help"}) {
 		t.Fatalf("got %v, want [--env --force --help]", cands)
 	}
 
 	// Dynamic argument completion
-	cands = app.Complete(t.Context(), []string{"deploy", "w"}, cli.NewMockUI())
+	cands = app.Complete(t.Context(), []string{"deploy", "w"}, cli.NewMockOutput())
 	if !slices.Equal(cands, []string{"web", "worker"}) {
 		t.Fatalf("got %v, want [web worker]", cands)
 	}

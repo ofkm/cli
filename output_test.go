@@ -8,8 +8,8 @@ import (
 	"github.com/ofkm/cli"
 )
 
-func TestUI_Implementations(t *testing.T) {
-	mock := cli.NewMockUI()
+func TestOutput_Implementations(t *testing.T) {
+	mock := cli.NewMockOutput()
 	mock.InputReader.WriteString("alice\nsecret123\n")
 
 	name, err := mock.Ask("Name:")
@@ -22,12 +22,12 @@ func TestUI_Implementations(t *testing.T) {
 		t.Fatalf("AskSecret: got %q/%v, want secret123/nil", secret, err)
 	}
 
-	prefixed := &cli.PrefixedUI{
-		OutputPrefix: "[out] ",
-		ErrorPrefix:  "[err] ",
-		UI:           mock,
+	prefixed := &cli.PrefixedOutput{
+		PrintPrefix: "[out] ",
+		ErrorPrefix: "[err] ",
+		Output:      mock,
 	}
-	prefixed.Output("hello")
+	prefixed.Print("hello")
 	prefixed.Error("oops")
 
 	if !strings.Contains(mock.OutputWriter.String(), "[out] hello\n") {
@@ -37,10 +37,10 @@ func TestUI_Implementations(t *testing.T) {
 		t.Fatalf("expected prefixed error, got %q", mock.ErrorWriter.String())
 	}
 
-	colored := &cli.ColoredUI{
+	colored := &cli.ColoredOutput{
 		ErrorColor: cli.ColorRed,
 		ForceColor: true,
-		UI:         mock,
+		Output:     mock,
 	}
 	colored.Error("danger")
 	if !strings.Contains(mock.ErrorWriter.String(), "\033[31mdanger\033[0m\n") {
@@ -48,14 +48,14 @@ func TestUI_Implementations(t *testing.T) {
 	}
 }
 
-func TestUI_ConcurrentAndWriter(t *testing.T) {
-	mock := cli.NewMockUI()
-	cui := &cli.ConcurrentUI{UI: mock}
+func TestOutput_ConcurrentAndWriter(t *testing.T) {
+	mock := cli.NewMockOutput()
+	cout := &cli.ConcurrentOutput{Output: mock}
 
 	var wg sync.WaitGroup
 	for range 10 {
 		wg.Go(func() {
-			cui.Info("line")
+			cout.Info("line")
 		})
 	}
 	wg.Wait()
@@ -65,13 +65,13 @@ func TestUI_ConcurrentAndWriter(t *testing.T) {
 	}
 
 	mock.OutputWriter.Reset()
-	w := &cli.UIWriter{WriteLine: cui.Output}
+	w := &cli.OutputWriter{WriteLine: cout.Print}
 	_, _ = w.Write([]byte("part1 "))
 	_, _ = w.Write([]byte("part2\nnext"))
 	w.Flush()
 
 	want := "part1 part2\nnext\n"
 	if mock.OutputWriter.String() != want {
-		t.Fatalf("UIWriter got %q, want %q", mock.OutputWriter.String(), want)
+		t.Fatalf("OutputWriter got %q, want %q", mock.OutputWriter.String(), want)
 	}
 }

@@ -32,10 +32,10 @@ var (
 			cli.Flag[int]{Name: "times", Short: "n", Default: 1, Usage: "number of times to greet"},
 			cli.Flag[bool]{Name: "loud", Usage: "print in uppercase"},
 		},
-		Complete: func(_ context.Context, _ *cli.Context, _ string) []string {
+		Complete: func(_ *cli.Context, _ string) []string {
 			return []string{"world", "gopher", "friend"}
 		},
-		Run: func(_ context.Context, c *cli.Context) error {
+		Run: func(c *cli.Context) error {
 			target, err := c.Arg[string](0)
 			if err != nil {
 				target = "world"
@@ -45,21 +45,22 @@ var (
 				msg = strings.ToUpper(msg)
 			}
 			for range c.Flag[int]("times") {
-				c.UI.Output(msg)
+				c.Output.Print(msg)
 			}
 			return nil
 		},
 	}
 
-	serveCmd = cli.TypedCommand(cli.Command{
+	serveCmd = &cli.TypedCommand[ServeOptions]{
 		Name:     "serve",
 		Synopsis: "Start a demo server using struct-bound typed flags",
-	}, func(_ context.Context, c *cli.Context, opts ServeOptions) error {
-		state, _ := c.State[AppState]()
-		c.UI.Info(fmt.Sprintf("starting at %s on %s:%d (tls=%v, timeout=%s)",
-			state.StartedAt.Format(time.Kitchen), opts.Host, opts.Port, opts.TLS, opts.Timeout))
-		return nil
-	})
+		Run: func(c *cli.RunContext[ServeOptions]) error {
+			state, _ := c.State[AppState]()
+			c.Output.Info(fmt.Sprintf("starting at %s on %s:%d (tls=%v, timeout=%s)",
+				state.StartedAt.Format(time.Kitchen), c.Opts.Host, c.Opts.Port, c.Opts.TLS, c.Opts.Timeout))
+			return nil
+		},
+	}
 )
 
 func main() {
@@ -68,11 +69,11 @@ func main() {
 		Version:      "0.1.0",
 		Autocomplete: true,
 		State:        AppState{StartedAt: time.Now()},
-		UI: &cli.ColoredUI{
+		Output: &cli.ColoredOutput{
 			InfoColor:  cli.ColorCyan,
 			ErrorColor: cli.ColorRed,
 			WarnColor:  cli.ColorYellow,
-			UI:         cli.DefaultUI(),
+			Output:     cli.DefaultOutput(),
 		},
 		Commands: cli.Commands{
 			greetCmd,
@@ -82,7 +83,7 @@ func main() {
 
 	code, err := app.Run(context.Background())
 	if err != nil {
-		app.UI.Error(err.Error())
+		app.Output.Error(err.Error())
 	}
 	os.Exit(code)
 }

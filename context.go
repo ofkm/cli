@@ -1,23 +1,33 @@
 package cli
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 )
 
-// Context is passed to every command action and hook.
-// It uses Go 1.27 generic methods for type-safe flag, positional argument,
-// and shared state access.
-type Context struct {
-	CLI         *CLI
-	Command     *Command
-	UI          UI
-	Flags       *FlagSet
-	state       map[reflect.Type]any
-	CommandPath []string
-	Args        []string
-	RawArgs     []string
-}
+type (
+	// Context is passed to command actions and hooks.
+	// It uses Go 1.27 generic methods for type-safe flag, argument, and state access.
+	Context struct {
+		Ctx         context.Context
+		CLI         *CLI
+		Command     *Command
+		Output      Output
+		Flags       *FlagSet
+		state       map[reflect.Type]any
+		CommandPath []string
+		Args        []string
+		RawArgs     []string
+	}
+
+	// RunContext embeds *Context and attaches the typed flag options struct F
+	// for TypedCommand[F].Run closures.
+	RunContext[F any] struct {
+		*Context
+		Opts F
+	}
+)
 
 // Flag returns the typed value of the named flag (or the zero value of T if unset).
 func (c *Context) Flag[T any](name string) T {

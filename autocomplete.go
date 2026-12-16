@@ -64,7 +64,7 @@ complete -c %s -f -a "(__%s_complete)"
 
 // Complete computes completion candidates for the given partial command-line words.
 // The last element of words is treated as the current prefix being completed.
-func (c *CLI) Complete(ctx context.Context, words []string, ui UI) []string {
+func (c *CLI) Complete(ctx context.Context, words []string, out Output) []string {
 	if len(words) == 0 {
 		words = []string{""}
 	}
@@ -119,10 +119,11 @@ func (c *CLI) Complete(ctx context.Context, words []string, ui UI) []string {
 		fs := c.buildFlagSet(inherited, cmd)
 		_ = fs.Parse(rest)
 		cmdCtx := &Context{
+			Ctx:         ctx,
 			CLI:         c,
 			Command:     cmd,
 			CommandPath: path,
-			UI:          ui,
+			Output:      out,
 			Flags:       fs,
 			Args:        fs.Args(),
 			RawArgs:     rest,
@@ -130,7 +131,7 @@ func (c *CLI) Complete(ctx context.Context, words []string, ui UI) []string {
 		if c.State != nil {
 			cmdCtx.SetState(c.State)
 		}
-		for _, item := range cmd.Complete(ctx, cmdCtx, prefix) {
+		for _, item := range cmd.Complete(cmdCtx, prefix) {
 			if strings.HasPrefix(item, prefix) {
 				candidates = append(candidates, item)
 			}
@@ -141,7 +142,7 @@ func (c *CLI) Complete(ctx context.Context, words []string, ui UI) []string {
 	return slices.Compact(candidates)
 }
 
-func (c *CLI) handleAutocomplete(ctx context.Context, args []string, ui UI, helpW, errW io.Writer) (handled bool, code int, err error) {
+func (c *CLI) handleAutocomplete(ctx context.Context, args []string, out Output, helpW, errW io.Writer) (handled bool, code int, err error) {
 	if len(args) == 0 {
 		return false, 0, nil
 	}
@@ -165,7 +166,7 @@ func (c *CLI) handleAutocomplete(ctx context.Context, args []string, ui UI, help
 		if len(words) > 0 && words[0] == "--" {
 			words = words[1:]
 		}
-		for _, candidate := range c.Complete(ctx, words, ui) {
+		for _, candidate := range c.Complete(ctx, words, out) {
 			_, _ = fmt.Fprintln(helpW, candidate)
 		}
 		return true, 0, nil

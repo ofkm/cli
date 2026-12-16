@@ -21,7 +21,7 @@ type (
 	CLI struct {
 		Name                       string
 		Version                    string
-		UI                         UI
+		Output                     Output
 		State                      any
 		HelpWriter                 io.Writer
 		ErrorWriter                io.Writer
@@ -85,9 +85,9 @@ func (c *CLI) Run(ctx context.Context) (int, error) {
 		args = os.Args[1:]
 	}
 
-	ui := c.UI
-	if ui == nil {
-		ui = DefaultUI()
+	out := c.Output
+	if out == nil {
+		out = DefaultOutput()
 	}
 
 	helpW := c.HelpWriter
@@ -100,7 +100,7 @@ func (c *CLI) Run(ctx context.Context) (int, error) {
 	}
 
 	if c.Autocomplete && !c.AutocompleteNoDefaultFlags {
-		if handled, code, err := c.handleAutocomplete(ctx, args, ui, helpW, errW); handled {
+		if handled, code, err := c.handleAutocomplete(ctx, args, out, helpW, errW); handled {
 			return code, err
 		}
 	}
@@ -132,7 +132,7 @@ func (c *CLI) Run(ctx context.Context) (int, error) {
 				chain:     []*Command{rootCmd},
 				inherited: c.Flags,
 				rest:      args,
-			}, ui, helpW, errW)
+			}, out, helpW, errW)
 		}
 		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 			_, _ = fmt.Fprintf(errW, "Unknown command %q. Run '%s --help' for usage.\n", args[0], c.appName())
@@ -158,7 +158,7 @@ func (c *CLI) Run(ctx context.Context) (int, error) {
 		return 127, nil
 	}
 
-	return c.execute(ctx, res, ui, helpW, errW)
+	return c.execute(ctx, res, out, helpW, errW)
 }
 
 func (c *CLI) appName() string {
@@ -169,7 +169,8 @@ func (c *CLI) appName() string {
 }
 
 func (c *CLI) hasTopLevelCommand(name string) bool {
-	for _, cmd := range c.Commands {
+	for _, def := range c.Commands {
+		cmd := unwrapCommand(def)
 		if cmd != nil && (cmd.Name == name || slices.Contains(cmd.Aliases, name)) {
 			return true
 		}
@@ -193,7 +194,7 @@ func (c *CLI) buildFlagSet(inherited Flags, cmd *Command) *FlagSet {
 func (c *CLI) execute(
 	ctx context.Context,
 	res resolvedCommand,
-	ui UI,
+	out Output,
 	helpW, errW io.Writer,
 ) (int, error) {
 	cmd := res.cmd
@@ -215,10 +216,11 @@ func (c *CLI) execute(
 	}
 
 	cmdCtx := &Context{
+		Ctx:         ctx,
 		CLI:         c,
 		Command:     cmd,
 		CommandPath: res.path,
-		UI:          ui,
+		Output:      out,
 		Flags:       fs,
 		Args:        posArgs,
 		RawArgs:     res.rest,
@@ -231,20 +233,20 @@ func (c *CLI) execute(
 	defer func() {
 		for i := len(res.chain) - 1; i >= 0; i-- {
 			if after := res.chain[i].After; after != nil {
-				if afterErr := after(ctx, cmdCtx); afterErr != nil && runErr == nil {
+				if afterErr := after(cmdCtx); afterErr != nil && runErr == nil {
 					runErr = afterErr
 				}
 			}
 		}
 		if c.After != nil {
-			if afterErr := c.After(ctx, cmdCtx); afterErr != nil && runErr == nil {
+			if afterErr := c.After(cmdCtx); afterErr != nil && runErr == nil {
 				runErr = afterErr
 			}
 		}
 	}()
 
 	if c.Before != nil {
-		if err := c.Before(ctx, cmdCtx); err != nil {
+		if err := c.Before(cmdCtx); err != nil {
 			runErr = err
 			return exitCode(err), err
 		}
@@ -252,14 +254,14 @@ func (c *CLI) execute(
 
 	for _, node := range res.chain {
 		if node.Before != nil {
-			if err := node.Before(ctx, cmdCtx); err != nil {
+			if err := node.Before(cmdCtx); err != nil {
 				runErr = err
 				return exitCode(err), err
 			}
 		}
 	}
 
-	if err := cmd.Run(ctx, cmdCtx); err != nil {
+	if err := cmd.Run(cmdCtx); err != nil {
 		runErr = err
 		return exitCode(err), err
 	}
@@ -305,7 +307,8 @@ func (c *CLI) topLevelCommands() map[string]*Command {
 		hidden[h] = true
 	}
 
-	for _, cmd := range c.Commands {
+	for _, def := range c.Commands {
+		cmd := unwrapCommand(def)
 		if cmd == nil || cmd.Name == "" || hidden[cmd.Name] {
 			continue
 		}
@@ -394,7 +397,8 @@ func (c *CLI) resolve(args []string) resolvedCommand {
 func (c *CLI) resolveSpaceDelimited(args []string) (resolvedCommand, bool) {
 	byName := make(map[string]*Command, len(c.Commands))
 	maxTokens := 0
-	for _, cmd := range c.Commands {
+	for _, def := range c.Commands {
+		cmd := unwrapCommand(def)
 		if cmd == nil || cmd.Name == "" {
 			continue
 		}
@@ -424,12 +428,14 @@ func (c *CLI) resolveSpaceDelimited(args []string) (resolvedCommand, bool) {
 }
 
 func lookupCommand(token string, cmds Commands) *Command {
-	for _, cmd := range cmds {
+	for _, def := range cmds {
+		cmd := unwrapCommand(def)
 		if cmd != nil && cmd.Name == token {
 			return cmd
 		}
 	}
-	for _, cmd := range cmds {
+	for _, def := range cmds {
+		cmd := unwrapCommand(def)
 		if cmd != nil && slices.Contains(cmd.Aliases, token) {
 			return cmd
 		}
@@ -443,7 +449,8 @@ func (c *CLI) spaceSubcommands(prefix string) map[string]*Command {
 	}
 	matchPrefix := prefix + " "
 	subs := make(map[string]*Command)
-	for _, cmd := range c.Commands {
+	for _, def := range c.Commands {
+		cmd := unwrapCommand(def)
 		if cmd == nil || !strings.HasPrefix(cmd.Name, matchPrefix) {
 			continue
 		}
@@ -464,11 +471,19 @@ func collectSubcommands(cmd *Command, extra map[string]*Command) map[string]*Com
 		}
 	}
 	if cmd != nil {
-		for _, sub := range cmd.Commands {
+		for _, def := range cmd.Commands {
+			sub := unwrapCommand(def)
 			if sub != nil && sub.Name != "" {
 				subs[sub.Name] = sub
 			}
 		}
 	}
 	return subs
+}
+
+func unwrapCommand(def CommandDef) *Command {
+	if def == nil {
+		return nil
+	}
+	return def.toCommand()
 }

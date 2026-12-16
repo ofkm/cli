@@ -10,7 +10,7 @@ var greetCmd = &cli.Command{
 		cli.Flag[string]{Name: "greeting", Short: "g", Default: "Hello"},
 		cli.Flag[bool]{Name: "loud"},
 	},
-	Run: func(ctx context.Context, c *cli.Context) error {
+	Run: func(c *cli.Context) error {
 		target, _ := c.Arg[string](0)
 		if target == "" {
 			target = "world"
@@ -19,7 +19,7 @@ var greetCmd = &cli.Command{
 		if c.Flag[bool]("loud") {
 			msg = strings.ToUpper(msg)
 		}
-		c.UI.Output(msg)
+		c.Output.Print(msg)
 		return nil
 	},
 }
@@ -34,7 +34,7 @@ app := &cli.CLI{
 code, err := app.Run(context.Background())
 ```
 
-For struct-bound flags, use `cli.TypedCommand`:
+For struct-bound flags, use `&cli.TypedCommand[T]{}`:
 
 ```go
 type ServeOpts struct {
@@ -42,13 +42,14 @@ type ServeOpts struct {
 	TLS  bool `flag:"tls"`
 }
 
-var serveCmd = cli.TypedCommand(cli.Command{
+var serveCmd = &cli.TypedCommand[ServeOpts]{
 	Name:     "serve",
 	Synopsis: "Start server",
-}, func(ctx context.Context, c *cli.Context, opts ServeOpts) error {
-	c.UI.Info(fmt.Sprintf("listening on :%d (tls=%v)", opts.Port, opts.TLS))
-	return nil
-})
+	Run: func(c *cli.RunContext[ServeOpts]) error {
+		c.Output.Info(fmt.Sprintf("listening on :%d (tls=%v)", c.Opts.Port, c.Opts.TLS))
+		return nil
+	},
+}
 ```
 
 ## Checks

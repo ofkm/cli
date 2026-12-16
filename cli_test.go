@@ -2,7 +2,6 @@ package cli_test
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -14,7 +13,7 @@ import (
 )
 
 func TestCLI_CompositeLiteralAndClosures(t *testing.T) {
-	ui := cli.NewMockUI()
+	out := cli.NewMockOutput()
 	var helpBuf, errBuf bytes.Buffer
 
 	greetCmd := &cli.Command{
@@ -25,7 +24,7 @@ func TestCLI_CompositeLiteralAndClosures(t *testing.T) {
 			cli.Flag[int]{Name: "times", Short: "n", Default: 1, Usage: "repeat count"},
 			cli.Flag[bool]{Name: "loud", Usage: "uppercase output"},
 		},
-		Run: func(_ context.Context, c *cli.Context) error {
+		Run: func(c *cli.Context) error {
 			greeting := c.Flag[string]("greeting")
 			times := c.Flag[int]("times")
 			loud := c.Flag[bool]("loud")
@@ -39,7 +38,7 @@ func TestCLI_CompositeLiteralAndClosures(t *testing.T) {
 				msg = strings.ToUpper(msg)
 			}
 			for range times {
-				c.UI.Output(msg)
+				c.Output.Print(msg)
 			}
 			return nil
 		},
@@ -49,7 +48,7 @@ func TestCLI_CompositeLiteralAndClosures(t *testing.T) {
 		Name:        "greeter",
 		Version:     "1.2.3",
 		Args:        []string{"greet", "--greeting", "Howdy", "-n", "2", "--loud", "world"},
-		UI:          ui,
+		Output:      out,
 		HelpWriter:  &helpBuf,
 		ErrorWriter: &errBuf,
 		Commands:    cli.Commands{greetCmd},
@@ -63,7 +62,7 @@ func TestCLI_CompositeLiteralAndClosures(t *testing.T) {
 		t.Fatalf("expected exit code 0, got %d", code)
 	}
 
-	got := ui.OutputWriter.String()
+	got := out.OutputWriter.String()
 	want := "HOWDY, WORLD!\nHOWDY, WORLD!\n"
 	if got != want {
 		t.Fatalf("output mismatch:\ngot:  %q\nwant: %q", got, want)
@@ -72,7 +71,7 @@ func TestCLI_CompositeLiteralAndClosures(t *testing.T) {
 
 func TestCLI_NestedAndSpaceDelimitedSubcommands(t *testing.T) {
 	t.Run("standalone composed commands with cascading hooks", func(t *testing.T) {
-		ui := cli.NewMockUI()
+		out := cli.NewMockOutput()
 		var events []string
 
 		migrateCmd := &cli.Command{
@@ -82,20 +81,20 @@ func TestCLI_NestedAndSpaceDelimitedSubcommands(t *testing.T) {
 			Flags: cli.Flags{
 				cli.Flag[bool]{Name: "dry-run"},
 			},
-			Before: func(_ context.Context, _ *cli.Context) error {
+			Before: func(_ *cli.Context) error {
 				events = append(events, "migrate.Before")
 				return nil
 			},
-			Run: func(_ context.Context, c *cli.Context) error {
+			Run: func(c *cli.Context) error {
 				events = append(events, "migrate.Run")
-				c.UI.Output(fmt.Sprintf("path=%s dsn=%s dry=%v",
+				c.Output.Print(fmt.Sprintf("path=%s dsn=%s dry=%v",
 					strings.Join(c.CommandPath, "/"),
 					c.Flag[string]("dsn"),
 					c.Flag[bool]("dry-run"),
 				))
 				return nil
 			},
-			After: func(_ context.Context, _ *cli.Context) error {
+			After: func(_ *cli.Context) error {
 				events = append(events, "migrate.After")
 				return nil
 			},
@@ -107,11 +106,11 @@ func TestCLI_NestedAndSpaceDelimitedSubcommands(t *testing.T) {
 			Flags: cli.Flags{
 				cli.Flag[string]{Name: "dsn", Default: "sqlite://mem"},
 			},
-			Before: func(_ context.Context, _ *cli.Context) error {
+			Before: func(_ *cli.Context) error {
 				events = append(events, "db.Before")
 				return nil
 			},
-			After: func(_ context.Context, _ *cli.Context) error {
+			After: func(_ *cli.Context) error {
 				events = append(events, "db.After")
 				return nil
 			},
@@ -119,9 +118,9 @@ func TestCLI_NestedAndSpaceDelimitedSubcommands(t *testing.T) {
 		}
 
 		app := &cli.CLI{
-			Name: "app",
-			Args: []string{"db", "migrate", "--dry-run"},
-			UI:   ui,
+			Name:   "app",
+			Args:   []string{"db", "migrate", "--dry-run"},
+			Output: out,
 			Flags: cli.Flags{
 				cli.Flag[bool]{Name: "verbose", Short: "v"},
 			},
@@ -133,8 +132,8 @@ func TestCLI_NestedAndSpaceDelimitedSubcommands(t *testing.T) {
 			t.Fatalf("expected 0/nil, got %d/%v", code, err)
 		}
 		want := "path=db/migrate dsn=sqlite://mem dry=true\n"
-		if ui.OutputWriter.String() != want {
-			t.Fatalf("got %q, want %q", ui.OutputWriter.String(), want)
+		if out.OutputWriter.String() != want {
+			t.Fatalf("got %q, want %q", out.OutputWriter.String(), want)
 		}
 		wantEvents := "db.Before,migrate.Before,migrate.Run,migrate.After,db.After"
 		if strings.Join(events, ",") != wantEvents {
@@ -142,31 +141,31 @@ func TestCLI_NestedAndSpaceDelimitedSubcommands(t *testing.T) {
 		}
 
 		// Alias routing
-		ui.OutputWriter.Reset()
+		out.OutputWriter.Reset()
 		app.Args = []string{"db", "mig"}
 		code, err = app.Run(t.Context())
 		if err != nil || code != 0 {
 			t.Fatalf("alias expected 0/nil, got %d/%v", code, err)
 		}
-		if !strings.Contains(ui.OutputWriter.String(), "path=db/migrate") {
-			t.Fatalf("expected canonical path in output, got %q", ui.OutputWriter.String())
+		if !strings.Contains(out.OutputWriter.String(), "path=db/migrate") {
+			t.Fatalf("expected canonical path in output, got %q", out.OutputWriter.String())
 		}
 	})
 
 	t.Run("space delimited command names", func(t *testing.T) {
-		ui := cli.NewMockUI()
+		out := cli.NewMockOutput()
 		app := &cli.CLI{
-			Name: "app",
-			Args: []string{"kv", "put", "foo", "bar"},
-			UI:   ui,
+			Name:   "app",
+			Args:   []string{"kv", "put", "foo", "bar"},
+			Output: out,
 			Commands: cli.Commands{
-				{
+				&cli.Command{
 					Name:     "kv put",
 					Synopsis: "Write a key",
-					Run: func(_ context.Context, c *cli.Context) error {
+					Run: func(c *cli.Context) error {
 						k, _ := c.Arg[string](0)
 						v, _ := c.Arg[string](1)
-						c.UI.Output(k + "=" + v)
+						c.Output.Print(k + "=" + v)
 						return nil
 					},
 				},
@@ -177,8 +176,8 @@ func TestCLI_NestedAndSpaceDelimitedSubcommands(t *testing.T) {
 		if err != nil || code != 0 {
 			t.Fatalf("expected 0/nil, got %d/%v", code, err)
 		}
-		if ui.OutputWriter.String() != "foo=bar\n" {
-			t.Fatalf("got %q, want %q", ui.OutputWriter.String(), "foo=bar\n")
+		if out.OutputWriter.String() != "foo=bar\n" {
+			t.Fatalf("got %q, want %q", out.OutputWriter.String(), "foo=bar\n")
 		}
 	})
 }
@@ -194,24 +193,28 @@ func TestCLI_TypedCommandAndState(t *testing.T) {
 		TLS     bool          `flag:"tls" usage:"enable TLS"`
 	}
 
-	serveCmd := cli.TypedCommand(cli.Command{
+	serveCmd := &cli.TypedCommand[serveOpts]{
 		Name:     "serve",
 		Synopsis: "Start server",
-	}, func(_ context.Context, c *cli.Context, opts serveOpts) error {
-		deps, ok := c.State[*appDeps]()
-		if !ok {
-			return errors.New("missing deps")
-		}
-		c.UI.Output(fmt.Sprintf("%s %s:%d tls=%v timeout=%s",
-			deps.Env, opts.Host, opts.Port, opts.TLS, opts.Timeout))
-		return nil
-	})
+		Run: func(c *cli.RunContext[serveOpts]) error {
+			if c.Ctx == nil {
+				return errors.New("missing context")
+			}
+			deps, ok := c.State[*appDeps]()
+			if !ok {
+				return errors.New("missing deps")
+			}
+			c.Output.Print(fmt.Sprintf("%s %s:%d tls=%v timeout=%s",
+				deps.Env, c.Opts.Host, c.Opts.Port, c.Opts.TLS, c.Opts.Timeout))
+			return nil
+		},
+	}
 
-	ui := cli.NewMockUI()
+	out := cli.NewMockOutput()
 	app := &cli.CLI{
 		Name:     "srv",
 		Args:     []string{"serve", "-p", "9090", "--tls", "--timeout=10s"},
-		UI:       ui,
+		Output:   out,
 		State:    &appDeps{Env: "prod"},
 		Commands: cli.Commands{serveCmd},
 	}
@@ -221,8 +224,8 @@ func TestCLI_TypedCommandAndState(t *testing.T) {
 		t.Fatalf("expected 0/nil, got %d/%v", code, err)
 	}
 	want := "prod 127.0.0.1:9090 tls=true timeout=10s\n"
-	if ui.OutputWriter.String() != want {
-		t.Fatalf("got %q, want %q", ui.OutputWriter.String(), want)
+	if out.OutputWriter.String() != want {
+		t.Fatalf("got %q, want %q", out.OutputWriter.String(), want)
 	}
 }
 
@@ -232,35 +235,35 @@ func TestCLI_HooksAndExitCodes(t *testing.T) {
 	}
 
 	var events []string
-	ui := cli.NewMockUI()
+	out := cli.NewMockOutput()
 	sentinel := errors.New("boom")
 
 	app := &cli.CLI{
-		Name: "hooks",
-		Args: []string{"deploy"},
-		UI:   ui,
-		Before: func(_ context.Context, c *cli.Context) error {
+		Name:   "hooks",
+		Args:   []string{"deploy"},
+		Output: out,
+		Before: func(c *cli.Context) error {
 			events = append(events, "cli.Before")
 			c.SetState(config{Token: "secret-token"})
 			return nil
 		},
-		After: func(_ context.Context, _ *cli.Context) error {
+		After: func(_ *cli.Context) error {
 			events = append(events, "cli.After")
 			return nil
 		},
 		Commands: cli.Commands{
-			{
+			&cli.Command{
 				Name: "deploy",
-				Before: func(_ context.Context, _ *cli.Context) error {
+				Before: func(_ *cli.Context) error {
 					events = append(events, "cmd.Before")
 					return nil
 				},
-				Run: func(_ context.Context, c *cli.Context) error {
+				Run: func(c *cli.Context) error {
 					cfg, _ := c.State[config]()
 					events = append(events, "cmd.Run:"+cfg.Token)
 					return cli.Exit(42, sentinel)
 				},
-				After: func(_ context.Context, _ *cli.Context) error {
+				After: func(_ *cli.Context) error {
 					events = append(events, "cmd.After")
 					return nil
 				},
@@ -292,8 +295,8 @@ func TestCLI_HelpAndVersion(t *testing.T) {
 		ErrorWriter:    &errBuf,
 		HiddenCommands: []string{"secret"},
 		Commands: cli.Commands{
-			{Name: "alpha", Synopsis: "First command"},
-			{Name: "secret", Synopsis: "Hidden command"},
+			&cli.Command{Name: "alpha", Synopsis: "First command"},
+			&cli.Command{Name: "secret", Synopsis: "Hidden command"},
 		},
 	}
 
@@ -335,13 +338,13 @@ func TestCLI_HelpAndVersion(t *testing.T) {
 }
 
 func TestCLI_CustomFlagAndGenericArg(t *testing.T) {
-	ui := cli.NewMockUI()
+	out := cli.NewMockOutput()
 	app := &cli.CLI{
-		Name: "nettool",
-		Args: []string{"ping", "--addr", "10.0.0.1", "42"},
-		UI:   ui,
+		Name:   "nettool",
+		Args:   []string{"ping", "--addr", "10.0.0.1", "42"},
+		Output: out,
 		Commands: cli.Commands{
-			{
+			&cli.Command{
 				Name: "ping",
 				Flags: cli.Flags{
 					cli.Flag[netip.Addr]{
@@ -350,13 +353,13 @@ func TestCLI_CustomFlagAndGenericArg(t *testing.T) {
 						Parse: netip.ParseAddr,
 					},
 				},
-				Run: func(_ context.Context, c *cli.Context) error {
+				Run: func(c *cli.Context) error {
 					addr := c.Flag[netip.Addr]("addr")
 					count, err := c.Arg[int](0)
 					if err != nil {
 						return err
 					}
-					c.UI.Output(fmt.Sprintf("%s x%d", addr.String(), count))
+					c.Output.Print(fmt.Sprintf("%s x%d", addr.String(), count))
 					return nil
 				},
 			},
@@ -367,7 +370,7 @@ func TestCLI_CustomFlagAndGenericArg(t *testing.T) {
 	if code != 0 || err != nil {
 		t.Fatalf("expected 0/nil, got %d/%v", code, err)
 	}
-	if ui.OutputWriter.String() != "10.0.0.1 x42\n" {
-		t.Fatalf("got %q, want %q", ui.OutputWriter.String(), "10.0.0.1 x42\n")
+	if out.OutputWriter.String() != "10.0.0.1 x42\n" {
+		t.Fatalf("got %q, want %q", out.OutputWriter.String(), "10.0.0.1 x42\n")
 	}
 }
